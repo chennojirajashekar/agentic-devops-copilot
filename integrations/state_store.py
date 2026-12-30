@@ -1,10 +1,14 @@
 """
 Incident State Store - persists workflow results to Azure Cosmos DB
 when configured, with an automatic local JSON file fallback.
+Uses URL-safe `incident_key` identifiers so full Azure ARM resource IDs
+(which contain slashes) work safely in REST endpoints and Cosmos DB IDs.
 """
+import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from datetime import datetime, timezone
@@ -12,6 +16,19 @@ from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+
+def make_incident_key(incident_id: str) -> str:
+    """Derive a stable, URL-safe, collision-resistant key for any incident ID."""
+    raw = (incident_id or "").strip()
+    if not raw:
+        raise ValueError("incident_id must be non-empty.")
+    if re.fullmatch(r"[a-zA-Z0-9._-]{1,64}", raw):
+        return raw
+    tail = raw.rstrip("/").split("/")[-1]
+    slug = re.sub(r"[^a-zA-Z0-9-]+", "-", tail).strip("-").lower()[:24] or "incident"
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:10]
+    return f"{slug}-{digest}"
 
 
 class IncidentStateStore:
@@ -43,7 +60,7 @@ class IncidentStateStore:
                 db = client.create_database_if_not_exists(id=self.cosmos_database)
                 self._container = db.create_container_if_not_exists(
                     id=self.cosmos_container_name,
-                    partition_key=PartitionKey(path="/incident_id"),
+                    partition_key=PartitionKey(path="/incident_key"),
                 )
                 logger.info("IncidentStateStore connected to Azure Cosmos DB.")
             except Exception as exc:
@@ -61,14 +78,34 @@ class IncidentStateStore:
     def backend(self) -> str:
         return "cosmos" if self._container is not None else "json"
 
+    def is_healthy(self) -> bool:
+        """Verify the backing store is accessible for readiness checks."""
+        if self._container is not None:
+            try:
+                self._container.read()
+                return True
+            except Exception as exc:
+                logger.warning("Cosmos DB health check failed: %s", exc)
+                return False
+        try:
+            self.storage_path.parent.mkdir(parents=True, exist_ok=True)
+            if self.storage_path.exists():
+                self._read_json()
+            return os.access(self.storage_path.parent, os.W_OK)
+        except Exception as exc:
+            logger.warning("Local state store health check failed: %s", exc)
+            return False
+
     def save(self, record: dict) -> dict:
         incident_data = record.get("incident", {})
         incident_id = record.get("incident_id") or incident_data.get("incident_id", "")
         if not incident_id:
             raise ValueError("Record must contain an incident_id.")
 
+        key = record.get("incident_key") or make_incident_key(incident_id)
         doc = dict(record)
-        doc["id"] = incident_id
+        doc["id"] = key
+        doc["incident_key"] = key
         doc["incident_id"] = incident_id
         doc["updated_at"] = datetime.now(timezone.utc).isoformat()
 
@@ -78,22 +115,30 @@ class IncidentStateStore:
 
         with self._lock:
             data = self._read_json()
-            data[incident_id] = doc
+            data[key] = doc
             self._write_json(data)
         return doc
 
-    def get(self, incident_id: str) -> Optional[dict]:
+    def get(self, identifier: str) -> Optional[dict]:
+        """Lookup by URL-safe incident_key or original incident_id."""
+        if not identifier:
+            return None
+        key = make_incident_key(identifier)
+
         if self._container is not None:
             try:
-                return self._container.read_item(
-                    item=incident_id,
-                    partition_key=incident_id,
-                )
+                return self._container.read_item(item=key, partition_key=key)
             except Exception:
                 return None
 
         with self._lock:
-            return self._read_json().get(incident_id)
+            data = self._read_json()
+            if key in data:
+                return data[key]
+            for doc in data.values():
+                if doc.get("incident_id") == identifier:
+                    return doc
+            return None
 
     def list_all(self) -> list:
         if self._container is not None:
@@ -110,8 +155,8 @@ class IncidentStateStore:
         records.sort(key=lambda r: r.get("updated_at", ""), reverse=True)
         return records
 
-    def update(self, incident_id: str, **fields) -> Optional[dict]:
-        existing = self.get(incident_id)
+    def update(self, identifier: str, **fields) -> Optional[dict]:
+        existing = self.get(identifier)
         if existing is None:
             return None
         existing.update(fields)

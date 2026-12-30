@@ -16,26 +16,11 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from observability.logging import configure_logging, set_correlation_id
+
 load_dotenv()
 
 logger = logging.getLogger("main")
-
-
-def _configure_logging(verbose: bool = False) -> None:
-    """Configure console and file logging once when running as CLI."""
-    root = logging.getLogger()
-    if not root.handlers:
-        logging.basicConfig(
-            level=logging.DEBUG if verbose else logging.INFO,
-            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-            handlers=[
-                logging.StreamHandler(sys.stdout),
-                logging.FileHandler("agentic_devops.log", encoding="utf-8"),
-            ],
-        )
-    elif verbose:
-        root.setLevel(logging.DEBUG)
-
 
 DEMO_WEBHOOK_ALERT = {
     "id": "demo-webhook-001",
@@ -93,6 +78,11 @@ def parse_args(argv=None):
         help="Force offline demo mode even if Azure env vars are present",
     )
     parser.add_argument(
+        "--json-logs",
+        action="store_true",
+        help="Emit structured JSON logs",
+    )
+    parser.add_argument(
         "--verbose",
         "-v",
         action="store_true",
@@ -103,7 +93,12 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    _configure_logging(verbose=args.verbose)
+    configure_logging(
+        verbose=args.verbose,
+        json_logs=True if args.json_logs else None,
+        log_file="agentic_devops.log" if args.mode != "server" else None,
+    )
+    set_correlation_id()
 
     logger.info("=" * 60)
     logger.info("   AGENTIC DEVOPS COPILOT")

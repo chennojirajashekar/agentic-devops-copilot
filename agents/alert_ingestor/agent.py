@@ -12,6 +12,8 @@ from typing import Optional
 import requests
 from dotenv import load_dotenv
 
+from integrations.resilience import retry_with_backoff
+
 load_dotenv()
 logger = logging.getLogger(__name__)
 
@@ -126,16 +128,22 @@ class AlertIngestorAgent:
             "?api-version=2023-07-12-preview&alertState=Fired"
         )
         try:
-            token = self.credential.get_token(
-                "https://management.azure.com/.default"
-            ).token
-            resp = requests.get(
-                url,
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=30,
+            def _fetch():
+                token = self.credential.get_token(
+                    "https://management.azure.com/.default"
+                ).token
+                resp = requests.get(
+                    url,
+                    headers={"Authorization": f"Bearer {token}"},
+                    timeout=30,
+                )
+                resp.raise_for_status()
+                return resp.json().get("value", [])
+
+            return retry_with_backoff(
+                _fetch,
+                operation_name="azure_monitor_poll_alerts",
             )
-            resp.raise_for_status()
-            return resp.json().get("value", [])
         except Exception as exc:
             logger.error("Failed to poll alerts: %s", exc)
             return []

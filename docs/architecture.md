@@ -56,21 +56,31 @@ The Agentic DevOps Copilot is a multi-agent AI system built on Azure that automa
 ### API Server (`api/server.py`)
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `GET` | `/health` | Service health, store backend, and demo mode flag |
-| `POST` | `/webhook/alert` | Run the 5-agent workflow on an incoming alert JSON |
+| `GET` | `/health` | Liveness probe: service status, store backend, and demo mode flag |
+| `GET` | `/ready` | Readiness probe: verifies state store accessibility (`200` / `503`) |
+| `GET` | `/metrics` | Prometheus text exposition metrics (guarded by `WEBHOOK_SECRET` when set) |
+| `POST` | `/webhook/alert` | Run the 5-agent workflow on an incoming alert JSON (bounded payload, secret-guarded) |
 | `GET` | `/incidents` | List stored incident workflow records |
-| `GET` | `/incidents/{incident_id}` | Fetch a single incident record |
-| `POST` | `/incidents/{incident_id}/approve` | Approve a pending incident rollout |
-| `POST` | `/incidents/{incident_id}/reject` | Reject a pending incident rollout |
+| `GET` | `/incidents/lookup?incident_id=...` | Fetch an incident by raw ARM resource ID |
+| `GET` | `/incidents/{incident_key}` | Fetch a single incident by URL-safe `incident_key` |
+| `POST` | `/incidents/{incident_key}/approve` | Approve a pending incident rollout |
+| `POST` | `/incidents/{incident_key}/reject` | Reject a pending incident rollout |
+
+### Observability & Resilience
+- **Structured logging (`observability/logging.py`):** optional JSON logs (`LOG_FORMAT=json` or `--json-logs`) with `X-Correlation-ID` propagated across middleware and log records.
+- **Metrics (`observability/metrics.py`):** thread-safe registry exporting workflow counts, stage durations, approval decisions, and retry counts via `GET /metrics`.
+- **Retries (`integrations/resilience.py`):** bounded exponential backoff (`MAX_RETRY_ATTEMPTS`) for Azure Monitor alert polling and Azure OpenAI calls.
+- **URL-safe keys (`integrations/state_store.py`):** `make_incident_key()` converts ARM resource IDs with slashes into collision-resistant URL-safe keys for REST routes and Cosmos DB partition keys.
 
 ## Infrastructure (`infra/main.bicep`)
 
-Resource-group-scoped Bicep template accepting `location`, `environmentName` (`dev`/`staging`/`prod`), `projectName`, `openAIModelName`, and `openAIModelVersion`. Provisions:
+Resource-group-scoped Bicep template accepting `location`, `environmentName` (`dev`/`staging`/`prod`), `projectName`, `openAIModelName`, `openAIModelVersion`, `deployContainerApp`, and `containerImage`. Provisions:
 - Log Analytics Workspace
 - Application Insights
 - Azure OpenAI Service + GPT-4o deployment
 - Storage Account (TLS 1.2, HTTPS only)
 - Key Vault (RBAC enabled)
+- Optional Azure Container Apps Environment + API Container App with `/health` liveness and `/ready` readiness probes (`deployContainerApp=true`)
 
 ## CI/CD Workflows
 - **`.github/workflows/ci.yml`**: `flake8`, `pytest`, local `az bicep build` validation, optional Azure RG-scoped validation when secrets are present, and Docker image build.

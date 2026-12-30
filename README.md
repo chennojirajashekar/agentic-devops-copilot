@@ -86,12 +86,15 @@ python main.py --mode server --host 0.0.0.0 --port 8080
 
 ### API Endpoints
 
-- `GET /health` — health status, store backend, and demo mode
-- `POST /webhook/alert` — trigger pipeline with an Azure Monitor alert JSON body
+- `GET /health` — liveness probe (status, store backend, demo mode)
+- `GET /ready` — readiness probe checking state store accessibility (`200` / `503`)
+- `GET /metrics` — Prometheus metrics (`devops_copilot_*`)
+- `POST /webhook/alert` — trigger pipeline with an Azure Monitor alert JSON body (`X-Webhook-Secret` when configured, `MAX_PAYLOAD_BYTES` limit)
 - `GET /incidents` — list persisted incidents
-- `GET /incidents/{incident_id}` — fetch a single incident
-- `POST /incidents/{incident_id}/approve` — approve a pending rollout
-- `POST /incidents/{incident_id}/reject` — reject a pending rollout
+- `GET /incidents/lookup?incident_id=...` — fetch an incident by full ARM resource ID
+- `GET /incidents/{incident_key}` — fetch a single incident by URL-safe key
+- `POST /incidents/{incident_key}/approve` — approve a pending rollout
+- `POST /incidents/{incident_key}/reject` — reject a pending rollout
 
 ## 🧪 Testing & Linting
 

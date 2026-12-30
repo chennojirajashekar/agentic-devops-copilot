@@ -11,6 +11,8 @@ from typing import Optional
 
 from dotenv import load_dotenv
 
+from integrations.resilience import retry_with_backoff
+
 load_dotenv()
 logger = logging.getLogger(__name__)
 
@@ -110,14 +112,17 @@ class CodeFixAgent:
             '"risk_level":"low|medium|high","estimated_mttr_minutes":8}'
         )
         try:
-            resp = self.openai_client.chat.completions.create(
-                model=self.deployment,
-                messages=[
-                    {"role": "system", "content": self.SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
-                temperature=0.1,
-                response_format={"type": "json_object"},
+            resp = retry_with_backoff(
+                lambda: self.openai_client.chat.completions.create(
+                    model=self.deployment,
+                    messages=[
+                        {"role": "system", "content": self.SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt},
+                    ],
+                    temperature=0.1,
+                    response_format={"type": "json_object"},
+                ),
+                operation_name="code_fix_openai_propose",
             )
             raw = json.loads(resp.choices[0].message.content)
             return FixProposal(

@@ -40,6 +40,9 @@ jobs:
       - name: Run tests
         run: pytest tests/ -v --tb=short
 
+      - name: CLI demo smoke test
+        run: python main.py --mode demo --output /tmp/demo_workflow_result.json --json-logs
+
   bicep-validate:
     runs-on: ubuntu-latest
     env:
