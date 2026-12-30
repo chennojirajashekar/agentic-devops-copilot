@@ -56,15 +56,24 @@ The Agentic DevOps Copilot is a multi-agent AI system built on Azure that automa
 ### API Server (`api/server.py`)
 | Method | Endpoint | Purpose |
 |--------|----------|---------|
-| `GET` | `/health` | Liveness probe: service status, store backend, and demo mode flag |
-| `GET` | `/ready` | Readiness probe: verifies state store accessibility (`200` / `503`) |
-| `GET` | `/metrics` | Prometheus text exposition metrics (guarded by `WEBHOOK_SECRET` when set) |
-| `POST` | `/webhook/alert` | Run the 5-agent workflow on an incoming alert JSON (bounded payload, secret-guarded) |
-| `GET` | `/incidents` | List stored incident workflow records |
-| `GET` | `/incidents/lookup?incident_id=...` | Fetch an incident by raw ARM resource ID |
-| `GET` | `/incidents/{incident_key}` | Fetch a single incident by URL-safe `incident_key` |
-| `POST` | `/incidents/{incident_key}/approve` | Approve a pending incident rollout |
-| `POST` | `/incidents/{incident_key}/reject` | Reject a pending incident rollout |
+| `GET` | `/health` | Liveness probe: service status, store backend, and demo mode flag (public) |
+| `GET` | `/ready` | Readiness probe: verifies state store accessibility (`200` / `503`, public) |
+| `GET` | `/metrics` | Prometheus text exposition metrics (auth-guarded) |
+| `POST` | `/webhook/alert` | Run the 5-agent workflow on an incoming alert JSON (`reprocess` optional; cannot bypass human approval; idempotent on duplicates) |
+| `GET` | `/incidents` | Paginated list of stored incident records (`limit` 1–200, `offset` ≥ 0, auth-guarded) |
+| `GET` | `/incidents/lookup?incident_id=...` | Fetch an incident by raw ARM resource ID (auth-guarded) |
+| `GET` | `/incidents/{incident_key}` | Fetch a single incident by URL-safe `incident_key` (auth-guarded) |
+| `POST` | `/incidents/{incident_key}/approve` | Approve a pending rollout with optional `reviewer`/`reason` audit body (`409` on invalid state) |
+| `POST` | `/incidents/{incident_key}/reject` | Reject a pending rollout with optional `reviewer`/`reason` audit body (`409` on invalid state) |
+| `POST` | `/incidents/{incident_key}/recover` | Recover a stale `processing`/`approving`/`rejecting` claim after `CLAIM_LEASE_SECONDS` (or `?force=true`); moves records with recorded side effects to `partial_failure` |
+
+### Safety, Security & Operational Limitations
+- **Live vs. demo separation:** In live mode (`demo_mode=False`), missing Azure/OpenAI credentials fail fast at startup, OpenAI errors in RCA/Code Fix raise explicit errors (no fabricated outputs), and SRE review failures **fail closed** (`approved=False`). In live mode, API endpoints (except `/health` and `/ready`) fail closed (`503`) unless `WEBHOOK_SECRET` is configured (or `ALLOW_UNAUTHENTICATED_API=true` is explicitly set for local dev).
+- **Human-in-the-loop & audit trail:** Automated webhooks cannot bypass human approval. Set a distinct `APPROVAL_TOKEN` (`X-Approval-Token`) for `/approve` and `/reject` so alert senders using `WEBHOOK_SECRET` cannot self-approve. Even `full-auto` enforces human approval when `risk_level == "high"` or `conditions` are non-empty. When a PR exists, `ChangeManagerAgent` merges it before dispatching deployment and skips deploy if the merge fails. Every state transition appends an entry to `audit_log` with timestamp, actor, correlation ID, and reason.
+- **State store & concurrency:** The local JSON store (`state/incidents.json`) is single-process/host only. Multi-replica production deployments **must** configure Azure Cosmos DB (`COSMOS_ENDPOINT` + `COSMOS_KEY`, optionally `REQUIRE_COSMOS_DB=true`). When Cosmos DB is configured or partially configured, initialization fails loudly instead of silently falling back to local disk. Orchestrator transitions use per-incident locks and optimistic CAS claims (`_version` locally, `_etag` with `IfNotModified` in Cosmos DB) to prevent duplicate executions, merges, and deployments.
+- **Defense-in-depth screening:** Regex checks in `SREReviewerAgent` are defense-in-depth only and are **not** a substitute for human code review, branch protection, and sandboxed testing.
+- **Third-party review workflow:** `.github/workflows/agy-review.yml` pins `actions/checkout` and `rsamborski/run-agy-sdk` to verified 40-char commit SHAs, uses least-privilege `${{ github.token }}` (`contents: read`, `pull-requests: write`, `persist-credentials: false`), sets `trust-workspace: 'false'`, and skips fork PRs.
+- **Secret redaction:** `observability/logging.py` masks bearer tokens, `gh*_` tokens, `sk-*` keys, `InstrumentationKey`, and common key/value credential fields before logging.
 
 ### Observability & Resilience
 - **Structured logging (`observability/logging.py`):** optional JSON logs (`LOG_FORMAT=json` or `--json-logs`) with `X-Correlation-ID` propagated across middleware and log records.

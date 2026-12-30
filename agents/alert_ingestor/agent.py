@@ -48,8 +48,8 @@ class AlertIngestorAgent:
     SEVERITY_MAP = {0: "critical", 1: "critical", 2: "high", 3: "medium", 4: "low"}
 
     def __init__(self, demo_mode: Optional[bool] = None):
-        self.subscription_id = os.environ.get("AZURE_SUBSCRIPTION_ID", "")
-        self.workspace_id = os.environ.get("AZURE_MONITOR_WORKSPACE_ID", "")
+        self.subscription_id = os.environ.get("AZURE_SUBSCRIPTION_ID", "").strip()
+        self.workspace_id = os.environ.get("AZURE_MONITOR_WORKSPACE_ID", "").strip()
         if demo_mode is None:
             self.demo_mode = not bool(self.subscription_id)
         else:
@@ -59,6 +59,10 @@ class AlertIngestorAgent:
         self.logs_client = None
 
         if not self.demo_mode:
+            if not self.subscription_id:
+                raise RuntimeError(
+                    "AZURE_SUBSCRIPTION_ID is required when demo_mode=False."
+                )
             try:
                 from azure.identity import DefaultAzureCredential
                 from azure.monitor.query import LogsQueryClient
@@ -66,24 +70,24 @@ class AlertIngestorAgent:
                 self.credential = DefaultAzureCredential()
                 self.logs_client = LogsQueryClient(self.credential)
             except Exception as exc:
-                logger.warning(
-                    "Azure Monitor client init failed (%s); falling back to demo mode.",
-                    exc,
-                )
-                self.demo_mode = True
+                raise RuntimeError(
+                    f"Failed to initialize Azure Monitor client in live mode: {exc}"
+                ) from exc
 
         logger.info("AlertIngestorAgent initialized (demo_mode=%s).", self.demo_mode)
 
-    def ingest(self, raw_alert: Optional[dict] = None) -> Incident:
-        if raw_alert:
+    def ingest(self, raw_alert: Optional[dict] = None) -> Optional[Incident]:
+        if raw_alert is not None:
+            if not isinstance(raw_alert, dict):
+                raise ValueError("raw_alert must be a JSON object.")
             return self._parse_monitor_alert(raw_alert)
-        if self.demo_mode or not self.subscription_id:
-            logger.info("Using synthetic demo incident (no live Azure polling).")
+        if self.demo_mode:
+            logger.info("Using synthetic demo incident (demo_mode=True).")
             return self._create_synthetic_incident()
         alerts = self._poll_monitor_alerts()
         if not alerts:
-            logger.warning("No active alerts found - using synthetic demo incident.")
-            return self._create_synthetic_incident()
+            logger.info("No active Azure Monitor alerts found.")
+            return None
         return self._parse_monitor_alert(alerts[0])
 
     def ingest_from_app_insights(self, query_hours: int = 1) -> list:
@@ -149,22 +153,24 @@ class AlertIngestorAgent:
             return []
 
     def _parse_monitor_alert(self, alert: dict) -> Incident:
-        props = alert.get("properties", {})
-        ess = props.get("essentials", {})
+        props = alert.get("properties") if isinstance(alert.get("properties"), dict) else {}
+        ess = props.get("essentials") if isinstance(props.get("essentials"), dict) else {}
         sev_str = str(ess.get("severity", "Sev3")).replace("Sev", "").strip()
         sev_int = int(sev_str) if sev_str.isdigit() else 3
         severity = self.SEVERITY_MAP.get(sev_int, "medium")
-        target_ids = ess.get("targetResourceIds") or [""]
+        raw_targets = ess.get("targetResourceIds")
+        target_ids = raw_targets if isinstance(raw_targets, list) and raw_targets else [""]
         fallback_id = f"alert-{int(datetime.now(timezone.utc).timestamp())}"
+        incident_id = str(alert.get("id") or fallback_id).strip()[:512]
         return Incident(
-            incident_id=alert.get("id", fallback_id),
-            title=ess.get("alertRule", "Unknown Alert"),
+            incident_id=incident_id,
+            title=str(ess.get("alertRule") or "Unknown Alert")[:256],
             severity=severity,
             source="azure-monitor",
-            service_name=ess.get("targetResourceName", ""),
-            resource_id=target_ids[0] if target_ids else "",
-            alert_rule=ess.get("alertRule", ""),
-            description=ess.get("description", ""),
+            service_name=str(ess.get("targetResourceName") or "")[:128],
+            resource_id=str(target_ids[0] or "")[:512],
+            alert_rule=str(ess.get("alertRule") or "")[:256],
+            description=str(ess.get("description") or "")[:4000],
             raw_payload=alert,
         )
 
@@ -193,6 +199,6 @@ class AlertIngestorAgent:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     agent = AlertIngestorAgent()
-    incident = agent.ingest()
+    inc = agent.ingest()
     print("\n=== Ingested Incident ===")
-    print(incident.to_json())
+    print(inc.to_json() if inc else "No active alerts.")

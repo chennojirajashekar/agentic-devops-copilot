@@ -38,27 +38,70 @@ class DevOpsCopilotOrchestrator:
         self,
         raw_alert: Optional[dict] = None,
         human_approved: Optional[bool] = None,
+        reprocess: bool = False,
     ) -> dict:
         """
         Run the full 5-stage DevOps pipeline asynchronously.
-        Returns a dict matching WorkflowResult.to_dict() plus an 'alert' alias.
+        Returns a dict matching WorkflowResult.to_dict() plus an 'alert' alias,
+        or {'status': 'no_alerts', 'success': True} when no live alerts exist.
         """
         loop = asyncio.get_running_loop()
-        result: WorkflowResult = await loop.run_in_executor(
+        result: Optional[WorkflowResult] = await loop.run_in_executor(
             None,
-            lambda: self._sync.run(raw_alert=raw_alert, human_approved=human_approved),
+            lambda: self._sync.run(
+                raw_alert=raw_alert,
+                human_approved=human_approved,
+                reprocess=reprocess,
+            ),
         )
+        if result is None:
+            return {"status": "no_alerts", "success": True, "incident": None, "alert": None}
         payload = result.to_dict()
         # Backward-compatible alias for earlier callers
         payload["alert"] = payload["incident"]
         return payload
 
-    async def decide_incident(self, incident_id: str, approved: bool) -> Optional[dict]:
+    async def decide_incident(
+        self,
+        identifier: str,
+        approved: bool,
+        reviewer: str = "human",
+        reason: str = "",
+    ) -> Optional[dict]:
         """Apply a human approval/rejection decision asynchronously."""
         loop = asyncio.get_running_loop()
         result: Optional[WorkflowResult] = await loop.run_in_executor(
             None,
-            lambda: self._sync.decide_incident(incident_id, approved),
+            lambda: self._sync.decide_incident(
+                identifier,
+                approved,
+                reviewer=reviewer,
+                reason=reason,
+            ),
+        )
+        if result is None:
+            return None
+        payload = result.to_dict()
+        payload["alert"] = payload["incident"]
+        return payload
+
+    async def recover_stale_claim(
+        self,
+        identifier: str,
+        reviewer: str = "operator",
+        reason: str = "",
+        force: bool = False,
+    ) -> Optional[dict]:
+        """Recover a stuck in-progress claim asynchronously."""
+        loop = asyncio.get_running_loop()
+        result: Optional[WorkflowResult] = await loop.run_in_executor(
+            None,
+            lambda: self._sync.recover_stale_claim(
+                identifier,
+                reviewer=reviewer,
+                reason=reason,
+                force=force,
+            ),
         )
         if result is None:
             return None

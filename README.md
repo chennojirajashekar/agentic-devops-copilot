@@ -86,15 +86,16 @@ python main.py --mode server --host 0.0.0.0 --port 8080
 
 ### API Endpoints
 
-- `GET /health` — liveness probe (status, store backend, demo mode)
-- `GET /ready` — readiness probe checking state store accessibility (`200` / `503`)
-- `GET /metrics` — Prometheus metrics (`devops_copilot_*`)
-- `POST /webhook/alert` — trigger pipeline with an Azure Monitor alert JSON body (`X-Webhook-Secret` when configured, `MAX_PAYLOAD_BYTES` limit)
-- `GET /incidents` — list persisted incidents
-- `GET /incidents/lookup?incident_id=...` — fetch an incident by full ARM resource ID
-- `GET /incidents/{incident_key}` — fetch a single incident by URL-safe key
-- `POST /incidents/{incident_key}/approve` — approve a pending rollout
-- `POST /incidents/{incident_key}/reject` — reject a pending rollout
+- `GET /health` — liveness probe (public)
+- `GET /ready` — readiness probe checking state store accessibility (`200` / `503`, public)
+- `GET /metrics` — Prometheus metrics (`devops_copilot_*`, auth-guarded)
+- `POST /webhook/alert` — trigger pipeline with an Azure Monitor alert JSON body (idempotent on duplicates; optional `?reprocess=true`; cannot bypass human approval)
+- `GET /incidents` — paginated list of persisted incidents (`limit=50`, max `200`, `offset=0`, auth-guarded)
+- `GET /incidents/lookup?incident_id=...` — fetch an incident by full ARM resource ID (auth-guarded)
+- `GET /incidents/{incident_key}` — fetch a single incident by URL-safe key (auth-guarded)
+- `POST /incidents/{incident_key}/approve` — approve a pending rollout (optional `{ "reviewer", "reason" }` body; returns `409` on invalid state)
+- `POST /incidents/{incident_key}/reject` — reject a pending rollout (optional `{ "reviewer", "reason" }` body; returns `409` on invalid state)
+- `POST /incidents/{incident_key}/recover` — recover a stale `processing`/`approving`/`rejecting` claim after `CLAIM_LEASE_SECONDS` (or `?force=true`; preserves side-effect evidence as `partial_failure`, auth-guarded by `APPROVAL_TOKEN`)
 
 ## 🧪 Testing & Linting
 
@@ -105,10 +106,15 @@ flake8 . --max-complexity=10 --max-line-length=127
 
 ## 🔒 Safety & Governance
 
-- **KQL sanitization** restricts service names and clamps time windows before querying Log Analytics.
-- **Security scanning** in `SREReviewerAgent` blocks patches containing destructive commands (`rm -rf`, `DROP TABLE`, `TRUNCATE TABLE`, `--force`) or hardcoded secrets.
-- **Risk thresholds** enforce `RISK_THRESHOLD` (`low`: 30, `medium`: 60, `high`: 85), compliance checks, and platform-wide blast radius sign-off.
-- **Approval gates** respect `AUTOMATION_LEVEL` (`notify-only`, `semi-auto`, `full-auto`) and `HUMAN_APPROVAL_REQUIRED`. In live `semi-auto` mode, rollouts pause in `pending_approval` until approved.
+- **Strict live/demo separation** — live mode fails fast when required Azure/OpenAI credentials or `WEBHOOK_SECRET` are missing (unless `ALLOW_UNAUTHENTICATED_API=true` for local dev), never fabricates fake incidents/RCAs/patches, and fails closed if SRE review errors occur.
+- **No silent webhook bypass & separation of duties** — `POST /webhook/alert` never accepts approval overrides. Configure a distinct `APPROVAL_TOKEN` (`X-Approval-Token`) so webhook senders holding `WEBHOOK_SECRET` cannot approve their own remediations. Even `full-auto` requires human approval for `high` risk or conditional reviews.
+- **Merge-before-deploy ordering** — when a remediation PR exists, `ChangeManagerAgent` merges the PR first and skips deployment if the merge fails (never deploys an unmerged branch silently).
+- **Idempotency & audit trail** — duplicate alerts and existing PR branches are reused safely; every workflow and decision writes a structured `audit_log` entry with correlation ID, actor, and reason.
+- **KQL sanitization & prompt boundaries** — service names and time windows are validated before querying Log Analytics; untrusted alert/log/patch inputs are delimited as data inside LLM prompts.
+- **Secret redaction** — structured logs automatically redact bearer tokens, `gh*_` tokens, `sk-*` keys, `InstrumentationKey`, and common credential keys.
+- **Defense-in-depth screening** — `SREReviewerAgent` blocks known destructive commands, sensitive target paths (`.env`, `.github/workflows/`, `.pem`/`.key`), and hardcoded secrets (not a substitute for human review and branch protection).
+- **Single-process store caveat** — local JSON (`state/incidents.json`) is for single-process/demo use; configure Azure Cosmos DB (`COSMOS_ENDPOINT` + `COSMOS_KEY`, optionally `REQUIRE_COSMOS_DB=true`) for multi-replica deployments. When Cosmos DB is configured (or partially configured), initialization errors fail loudly instead of falling back silently to local JSON.
+- **CI/CD & supply chain** — `.github/workflows/deploy.yml` passes inputs via `env:` to prevent shell injection. `.github/workflows/agy-review.yml` pins `actions/checkout` and `rsamborski/run-agy-sdk` to verified commit SHAs, uses `${{ github.token }}` with `persist-credentials: false`, sets `trust-workspace: 'false'`, and skips untrusted fork PRs.
 
 ## ☁️ Azure Deployment
 
