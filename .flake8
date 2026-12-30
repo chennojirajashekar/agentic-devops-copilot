@@ -6,10 +6,5 @@ exclude =
     .venv,
     venv,
     build,
-    dist
-# Ignore ALL style/formatting issues - code is functional, style can be fixed later
-ignore = E2,E4,E7,W
-per-file-ignores =
-    main.py:F401
-    tests/*.py:F401
-    __init__.py:F401
+    dist,
+    state

@@ -3,77 +3,102 @@
 Agentic DevOps Copilot - Main Entry Point
 ==========================================
 Usage:
-  python main.py                         # Run with demo incident
+  python main.py                         # Run with synthetic demo incident
   python main.py --mode webhook          # Simulate webhook trigger
+  python main.py --mode auto             # Poll Azure Monitor for active alerts
+  python main.py --mode server           # Start FastAPI webhook server
   python main.py --output result.json    # Save full output to file
-
-Requirements:
-  pip install -r requirements.txt
-  cp .env.example .env && edit .env with your Azure credentials
 """
-import sys
-import json
-import logging
 import argparse
+import logging
+import sys
 from pathlib import Path
+
 from dotenv import load_dotenv
 
-# Load environment variables
+from observability.logging import configure_logging, set_correlation_id
+
 load_dotenv()
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.StreamHandler(sys.stdout),
-        logging.FileHandler("agentic_devops.log"),
-    ]
-)
 logger = logging.getLogger("main")
 
-# Demo webhook payload for testing
 DEMO_WEBHOOK_ALERT = {
-    "id": "/subscriptions/demo/providers/Microsoft.AlertsManagement/alerts/demo-001",
+    "id": "demo-webhook-001",
     "properties": {
         "essentials": {
             "alertRule": "HighErrorRate-PaymentService",
             "severity": "Sev1",
             "targetResourceName": "payment-service",
-            "targetResourceIds": ["/subscriptions/demo/resourceGroups/rg-prod/providers/Microsoft.Web/sites/payment-service"],
+            "targetResourceIds": [
+                "/subscriptions/demo/resourceGroups/rg-prod/"
+                "providers/Microsoft.Web/sites/payment-service"
+            ],
             "description": "Error rate exceeded 5% threshold on payment-service",
             "monitorCondition": "Fired",
         }
-    }
+    },
 }
 
 
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description="Agentic DevOps Copilot")
     parser.add_argument(
         "--mode",
-        choices=["auto", "webhook", "demo"],
+        choices=["auto", "webhook", "demo", "server"],
         default="demo",
-        help="Run mode: 'auto' polls Azure Monitor, 'webhook' uses demo payload, 'demo' uses synthetic incident"
+        help=(
+            "Run mode: 'auto' polls Azure Monitor, 'webhook' uses demo payload, "
+            "'demo' uses synthetic incident, 'server' launches FastAPI server"
+        ),
     )
     parser.add_argument(
         "--output",
         default="workflow_result.json",
-        help="Output file for workflow result JSON"
+        help="Output file for workflow result JSON",
     )
     parser.add_argument(
-        "--verbose", "-v",
-        action="store_true",
-        help="Enable debug logging"
+        "--host",
+        default="0.0.0.0",
+        help="Host for FastAPI server mode",
     )
-    return parser.parse_args()
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=8080,
+        help="Port for FastAPI server mode",
+    )
+    parser.add_argument(
+        "--auto-approve",
+        action="store_true",
+        help="Automatically approve the human gate for this run",
+    )
+    parser.add_argument(
+        "--demo",
+        action="store_true",
+        help="Force offline demo mode even if Azure env vars are present",
+    )
+    parser.add_argument(
+        "--json-logs",
+        action="store_true",
+        help="Emit structured JSON logs",
+    )
+    parser.add_argument(
+        "--verbose",
+        "-v",
+        action="store_true",
+        help="Enable debug logging",
+    )
+    return parser.parse_args(argv)
 
 
-def main():
-    args = parse_args()
-
-    if args.verbose:
-        logging.getLogger().setLevel(logging.DEBUG)
+def main(argv=None) -> int:
+    args = parse_args(argv)
+    configure_logging(
+        verbose=args.verbose,
+        json_logs=True if args.json_logs else None,
+        log_file="agentic_devops.log" if args.mode != "server" else None,
+    )
+    set_correlation_id()
 
     logger.info("=" * 60)
     logger.info("   AGENTIC DEVOPS COPILOT")
@@ -81,27 +106,30 @@ def main():
     logger.info("=" * 60)
     logger.info("Mode: %s", args.mode)
 
-    # Import orchestrator
+    if args.mode == "server":
+        import uvicorn
+
+        uvicorn.run("api.server:app", host=args.host, port=args.port)
+        return 0
+
     from workflows.orchestrator import AgenticDevOpsOrchestrator
 
-    orchestrator = AgenticDevOpsOrchestrator()
+    force_demo = True if (args.demo or args.mode == "demo") else None
+    orchestrator = AgenticDevOpsOrchestrator(demo_mode=force_demo)
 
-    # Determine input
-    raw_alert = None
     if args.mode == "webhook":
         logger.info("Using demo webhook payload.")
         raw_alert = DEMO_WEBHOOK_ALERT
     elif args.mode == "auto":
         logger.info("Polling Azure Monitor for real alerts...")
-        raw_alert = None  # orchestrator will poll
-    else:  # demo
+        raw_alert = None
+    else:
         logger.info("Using synthetic demo incident (no Azure required).")
-        raw_alert = None  # alert agent will create synthetic incident
+        raw_alert = None
 
-    # Run the workflow
-    result = orchestrator.run(raw_alert=raw_alert)
+    human_approved = True if args.auto_approve else None
+    result = orchestrator.run(raw_alert=raw_alert, human_approved=human_approved)
 
-    # Print summary
     print("\n" + "=" * 60)
     print("WORKFLOW RESULT SUMMARY")
     print("=" * 60)
@@ -109,9 +137,8 @@ def main():
     print(f"\nTotal duration: {result.total_duration_seconds:.2f}s")
     print(f"Status: {'SUCCESS' if result.success else 'FAILED/REJECTED'}")
 
-    # Save to file
     output_path = Path(args.output)
-    output_path.write_text(result.to_json())
+    output_path.write_text(result.to_json(), encoding="utf-8")
     logger.info("Full result saved to %s", output_path)
     print(f"\nFull JSON result saved to: {output_path}")
 
