@@ -201,6 +201,10 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
+# agy settings
+.agy/
+gha-creds-*.json
+
 # Marimo
 marimo/_static/
 marimo/_lsp/
