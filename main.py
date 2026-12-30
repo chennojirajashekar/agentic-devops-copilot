@@ -130,6 +130,10 @@ def main(argv=None) -> int:
     human_approved = True if args.auto_approve else None
     result = orchestrator.run(raw_alert=raw_alert, human_approved=human_approved)
 
+    if result is None:
+        print("\nNo active alerts found. Nothing to process.")
+        return 0
+
     print("\n" + "=" * 60)
     print("WORKFLOW RESULT SUMMARY")
     print("=" * 60)
@@ -138,6 +142,7 @@ def main(argv=None) -> int:
     print(f"Status: {'SUCCESS' if result.success else 'FAILED/REJECTED'}")
 
     output_path = Path(args.output)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(result.to_json(), encoding="utf-8")
     logger.info("Full result saved to %s", output_path)
     print(f"\nFull JSON result saved to: {output_path}")

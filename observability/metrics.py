@@ -6,6 +6,11 @@ from collections import defaultdict
 from typing import Dict
 
 
+def _escape_label(value: str) -> str:
+    """Escape Prometheus text format label values per exposition spec 0.0.4."""
+    return str(value).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+
+
 class MetricsRegistry:
     """Tracks workflow counts, stage durations, and approval decisions."""
 
@@ -66,7 +71,9 @@ class MetricsRegistry:
             "# TYPE devops_copilot_workflows_total counter",
         ]
         for status, count in sorted(snap["workflows_total"].items()):
-            lines.append(f'devops_copilot_workflows_total{{status="{status}"}} {count}')
+            lines.append(
+                f'devops_copilot_workflows_total{{status="{_escape_label(status)}"}} {count}'
+            )
 
         lines.extend([
             "# HELP devops_copilot_workflow_duration_seconds Total workflow duration.",
@@ -77,12 +84,13 @@ class MetricsRegistry:
             "# TYPE devops_copilot_stage_duration_seconds summary",
         ])
         for stage in sorted(snap["stage_duration_count"]):
+            safe_stage = _escape_label(stage)
             lines.append(
-                f'devops_copilot_stage_duration_seconds_sum{{stage="{stage}"}} '
+                f'devops_copilot_stage_duration_seconds_sum{{stage="{safe_stage}"}} '
                 f"{snap['stage_duration_sum'][stage]}"
             )
             lines.append(
-                f'devops_copilot_stage_duration_seconds_count{{stage="{stage}"}} '
+                f'devops_copilot_stage_duration_seconds_count{{stage="{safe_stage}"}} '
                 f"{snap['stage_duration_count'][stage]}"
             )
 
@@ -91,7 +99,9 @@ class MetricsRegistry:
             "# TYPE devops_copilot_approvals_total counter",
         ])
         for decision, count in sorted(snap["approvals_total"].items()):
-            lines.append(f'devops_copilot_approvals_total{{decision="{decision}"}} {count}')
+            lines.append(
+                f'devops_copilot_approvals_total{{decision="{_escape_label(decision)}"}} {count}'
+            )
 
         lines.extend([
             "# HELP devops_copilot_retries_total Total transient operation retries.",

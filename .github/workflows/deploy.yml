@@ -24,10 +24,14 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Display remediation plan
+        env:
+          INCIDENT_ID: ${{ inputs.incident_id }}
+          FIX_TYPE: ${{ inputs.fix_type }}
+          TRIGGERED_BY: ${{ github.actor }}
         run: |
-          echo "Incident ID : ${{ inputs.incident_id }}"
-          echo "Fix Type    : ${{ inputs.fix_type }}"
-          echo "Triggered by: ${{ github.actor }}"
+          echo "Incident ID : ${INCIDENT_ID}"
+          echo "Fix Type    : ${FIX_TYPE}"
+          echo "Triggered by: ${TRIGGERED_BY}"
 
       - name: Verify deployment hook
         run: |

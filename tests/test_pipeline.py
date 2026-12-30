@@ -166,9 +166,10 @@ class TestRCAAgent:
         assert res.root_cause == "DB pool exhaustion"
         assert res.probable_commit == "abc123"
 
+        # Live mode must fail loudly rather than returning a fabricated RCA
         mock_client.chat.completions.create.side_effect = RuntimeError("timeout")
-        fallback = agent.analyze(_sample_incident(service="orders-svc"))
-        assert "orders-svc" in fallback.root_cause
+        with pytest.raises(RuntimeError, match="timeout"):
+            agent.analyze(_sample_incident(service="orders-svc"))
 
 
 class TestCodeFixAgent:
@@ -420,13 +421,23 @@ class TestAPIServer:
         missing = client.get("/incidents/does-not-exist")
         assert missing.status_code == 404
 
-        rej = client.post("/incidents/api-inc-001/reject")
+        rej = client.post(
+            "/incidents/api-inc-001/reject",
+            json={"reviewer": "oncall@example.com", "reason": "Waiting for maintenance window"},
+        )
         assert rej.status_code == 200
         assert rej.json()["rollout"]["status"] == "rejected"
+        assert rej.json()["audit_log"][-1]["actor"] == "oncall@example.com"
 
-        app_res = client.post("/incidents/api-inc-001/approve")
-        assert app_res.status_code == 200
-        assert app_res.json()["rollout"]["status"] == "approved"
+        # Rejected incidents cannot be approved directly without reprocessing (409 Conflict)
+        conflict = client.post("/incidents/api-inc-001/approve")
+        assert conflict.status_code == 409
+
+        # Reprocessing creates a fresh pending/approved record that can be rejected idempotently
+        reproc = client.post("/webhook/alert?reprocess=true", json=alert_payload)
+        assert reproc.status_code == 200
+        assert reproc.json()["duplicate"] is False
+        assert reproc.json()["rollout"]["status"] == "approved"
 
     def test_webhook_secret_enforcement(self, tmp_path):
         pytest.importorskip("fastapi")
@@ -450,6 +461,10 @@ class TestAPIServer:
             },
         }
         assert client.post("/webhook/alert", json=payload).status_code == 401
+        assert client.get("/incidents").status_code == 401
+        assert client.get("/metrics").status_code == 401
+        assert client.get("/health").status_code == 200
+        assert client.get("/ready").status_code == 200
         assert (
             client.post(
                 "/webhook/alert",
@@ -464,6 +479,7 @@ class TestAPIServer:
             headers={"X-Webhook-Secret": "s3cr3t-token"},
         )
         assert ok.status_code == 200
+        assert client.get("/incidents", headers={"X-Webhook-Secret": "s3cr3t-token"}).status_code == 200
         assert client.post("/incidents/sec-inc-001/approve").status_code == 401
         assert (
             client.post(
