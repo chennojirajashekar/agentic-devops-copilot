@@ -205,6 +205,10 @@ cython_debug/
 .agy/
 gha-creds-*.json
 
+# Local runtime state and outputs
+state/
+workflow_result.json
+
 # Marimo
 marimo/_static/
 marimo/_lsp/

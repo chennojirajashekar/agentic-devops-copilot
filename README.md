@@ -1,286 +1,127 @@
 # 🤖 Agentic DevOps Copilot
 
-> **AI-powered multi-agent system for automating incident response, root cause analysis, and safe deployments on Azure**
+> **AI-powered multi-agent system for automating incident response, root cause analysis, safety review, and controlled deployments on Azure**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Azure](https://img.shields.io/badge/Azure-0078D4?logo=microsoft-azure&logoColor=white)](https://azure.microsoft.com)
-[![Microsoft Agent Framework](https://img.shields.io/badge/Agent_Framework-5E5E5E?logo=microsoft&logoColor=white)](https://learn.microsoft.com/azure/ai-services/agents/)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
 
 ## 🎯 Overview
 
-**Agentic DevOps Copilot** transforms how teams respond to production incidents by orchestrating a team of specialized AI agents that work together to detect, diagnose, and resolve issues automatically. Built for the **Microsoft AI Dev Days Hackathon** under the **Agentic DevOps** challenge.
+**Agentic DevOps Copilot** chains five specialized AI agents to take a production alert from detection to root cause analysis, remediation proposal, SRE safety review, and gated rollout—with **human-in-the-loop approval** and **offline demo mode** so you can run and test the entire workflow with zero Azure credentials.
 
-### The Problem
-
-- **Manual incident response** causes prolonged downtime and developer burnout
-- **Context switching** between alerts, logs, code, and deployment tools wastes precious MTTR (Mean Time To Recovery)
-- **Knowledge silos** mean only senior engineers can diagnose complex issues
-- **Human error** in emergency fixes often creates cascading failures
-
-### Our Solution
-
-A multi-agent orchestration system that:
-
-✅ **Ingests** alerts from Azure Monitor/Application Insights in real-time  
-✅ **Analyzes** logs, metrics, and traces to perform root cause analysis  
-✅ **Proposes** code fixes, config changes, or rollback strategies  
-✅ **Reviews** changes for safety, SLO impact, and compliance  
-✅ **Executes** deployments through CI/CD pipelines with human-in-the-loop approval  
-
----
-
-## 🏗️ Architecture
-
+```text
+Alert Ingestor ──▶ RCA Agent ──▶ Code Fix Agent ──▶ SRE Reviewer ──▶ Change Manager
+                                                                            │
+                                                                            ▼
+                                                                IncidentStateStore
+                                                             (Cosmos DB or local JSON)
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                   Production Environment                    │
-│  ┌──────────┐  ┌──────────┐  ┌─────────────────────┐        │
-│  │ App      │  │ Azure    │  │ Application         │        │
-│  │ Services │──▶│ Monitor  │──▶│ Insights         │        │
-│  └──────────┘  └──────────┘  └─────────────────────┘        │
-└─────────────────────────────┬───────────────────────────────┘
-                              │ Alerts
-                              ▼
-┌────────────────────────────────────────────────────────────┐
-│         Microsoft AI Foundry Agent Service                 │
-│  ┌────────────────────────────────────────────────────────┐│
-│  │          Multi-Agent Orchestration Workflow            ││
-│  │                                                        ││
-│  │  ┌─────────────┐    ┌──────────────┐    ┌──────────┐   ││
-│  │  │   Alert     │───▶│  Root Cause  │───▶│   Code  │   ││
-│  │  │  Ingestor   │    │   Analysis   │    │   Fix    │   ││
-│  │  │   Agent     │    │    Agent     │    │  Agent   │   ││
-│  │  └─────────────┘    └──────────────┘    └──────────┘   ││
-│  │         │                   │                   │      ││
-│  │         └───────────────────┴───────────────────┘      ││
-│  │                             │                          ││
-│  │                             ▼                          ││
-│  │                    ┌─────────────────┐                 ││
-│  │                    │  SRE Reviewer   │                 ││
-│  │                    │     Agent       │                 ││
-│  │                    └─────────────────┘                 ││
-│  │                             │                          ││
-│  │                             ▼                          ││
-│  │                    ┌─────────────────┐                 ││
-│  │                    │ Change Manager  │                 ││
-│  │                    │     Agent       │                 ││
-│  │                    └─────────────────┘                 ││
-│  └────────────────────────────────────────────────────────┘│
-│                                                            │
-│  Shared Resources:                                         │
-│  • Thread Storage  • File Storage  • Search Indexes        │
-│  • Observability Dashboard  • RBAC & Governance            │
-└─────────────────────────┬──────────────────────────────────┘
-                          │
-                          ▼
-        ┌─────────────────────────────────────┐
-        │    GitHub / Azure DevOps            │
-        │    CI/CD Pipelines                  │
-        │    Azure Functions / Container Apps │
-        └─────────────────────────────────────┘
-```
-
-### Agent Responsibilities
-
-| Agent | Purpose | Key Capabilities |
-|-------|---------|------------------|
-| **Alert Ingestor** | Subscribe to monitoring events | Normalizes alerts from Azure Monitor/App Insights, creates structured incident records |
-| **Root Cause Analysis** | Diagnose issues | Correlates logs, metrics, traces; identifies failing services/commits; extracts error patterns |
-| **Code Fix** | Generate remediation | Proposes code patches, config changes, or rollback strategies using repo context |
-| **SRE Reviewer** | Safety validation | Checks SLO impact, blast radius, security policies, and compliance requirements |
-| **Change Manager** | Orchestrate rollout | Manages deployment plan, gates, approvals, and triggers Azure Functions/pipelines |
-
----
-
-## 🚀 Key Features
-
-### 1. **Multi-Agent Collaboration**
-- Built using **Microsoft Agent Framework** for agent orchestration
-- Agents communicate via **A2A (Agent-to-Agent) protocols**
-- Shared context through Foundry's thread storage and file storage
-
-### 2. **Azure-Native Integration**
-- **Azure AI Services** (Azure OpenAI) for reasoning and code generation
-- **Azure Monitor & Application Insights** for observability data
-- **Azure DevOps / GitHub** for source control and CI/CD
-- **Azure Functions / Container Apps** for automated remediation
-- **Azure Database** (Cosmos DB / SQL) for state and policy storage
-
-### 3. **Enterprise-Ready**
-- **Governance**: RBAC, audit logs, and policy enforcement via Foundry
-- **Observability**: Built-in monitoring dashboards and evaluation metrics
-- **Security**: Secrets management, least-privilege access, encrypted storage
-- **Scalability**: Runs on Azure AI Foundry Agent Service with auto-scaling
-
-### 4. **Human-in-the-Loop**
-- Approval gates before executing high-risk changes
-- Interactive dashboard for real-time monitoring and intervention
-- Configurable automation levels (notify-only → auto-fix)
-
----
-
-## 🛠️ Technology Stack
-
-- **AI Platform**: Microsoft AI Foundry, Azure AI Services (Azure OpenAI GPT-4)
-- **Agent Framework**: Microsoft Agent Framework (Python SDK)
-- **Cloud**: Azure (App Service, Container Apps, Functions, Monitor, DevOps)
-- **Languages**: Python 3.11+, TypeScript
-- **Frontend**: React, TailwindCSS
-- **Database**: Azure Cosmos DB / Azure SQL
-- **CI/CD**: GitHub Actions / Azure Pipelines
-- **IaC**: Azure Bicep / Terraform
-
----
 
 ## 📦 Project Structure
 
-```
+```text
 agentic-devops-copilot/
-├── agents/               # Agent implementations
-│   ├── alert_ingestor/
-│   ├── rca_agent/
-│   ├── code_fix_agent/
-│   ├── sre_reviewer/
-│   └── change_manager/
-├── workflows/            # Multi-agent orchestration workflows
-├── integrations/         # Azure service connectors
-│   ├── azure_monitor.py
-│   ├── github_client.py
-│   └── azure_devops.py
-├── frontend/             # React dashboard
-├── infra/                # Azure infrastructure as code
-├── tests/                # Unit and integration tests
-├── docs/                 # Documentation
-└── README.md
+├── agents/
+│   ├── alert_ingestor/       # Normalizes Azure Monitor / webhook alerts
+│   ├── rca_agent/            # Sanitized KQL log queries + Azure OpenAI RCA
+│   ├── code_fix_agent/       # Fix proposal generation + GitHub PR creation
+│   ├── sre_reviewer/         # Risk, SLO, security-pattern & compliance gate
+│   └── change_manager/       # Approval gates, workflow dispatch, safe PR merge
+├── api/
+│   └── server.py             # FastAPI webhook & REST approval API
+├── integrations/
+│   └── state_store.py        # Cosmos DB + atomic local JSON state store
+├── orchestrator/
+│   └── orchestrator.py       # Async wrapper around AgenticDevOpsOrchestrator
+├── workflows/
+│   └── orchestrator.py       # Sync 5-stage pipeline orchestrator
+├── infra/
+│   └── main.bicep            # Resource-group-scoped Azure Bicep template
+├── tests/
+│   └── test_pipeline.py      # Unit, policy, orchestrator, API & CLI tests
+├── docs/
+│   └── architecture.md       # Detailed architecture & API reference
+├── .github/workflows/
+│   ├── ci.yml                # Lint, tests, Bicep validation, Docker build
+│   └── deploy.yml            # workflow_dispatch deployment target
+├── Dockerfile
+├── main.py                   # CLI entry point (demo / webhook / auto / server)
+├── requirements.txt
+└── setup.py
 ```
 
----
-
-## 🎓 Getting Started
-
-### Prerequisites
-
-- Azure subscription with AI Foundry access
-- Python 3.11+
-- Azure CLI
-- GitHub or Azure DevOps account
-
-### Setup
+## 🚀 Quick Start
 
 ```bash
-# Clone the repository
-git clone https://github.com/chennojirajashekar/agentic-devops-copilot.git
-cd agentic-devops-copilot
-
 # Install dependencies
 pip install -r requirements.txt
 
-# Configure Azure credentials
-az login
-az account set --subscription "YOUR_SUBSCRIPTION_ID"
-
-# Set environment variables
+# Copy environment template (optional for demo mode)
 cp .env.example .env
-# Edit .env with your Azure AI Foundry project details
 
-# Deploy infrastructure
-cd infra
-az deployment group create --resource-group rg-agentic-devops --template-file main.bicep
+# 1. Offline synthetic demo (no Azure credentials required)
+python main.py --mode demo
 
-# Run locally
-python main.py
+# 2. Simulated Azure Monitor webhook payload
+python main.py --mode webhook --demo
+
+# 3. Live Azure Monitor polling (requires .env Azure & OpenAI creds)
+python main.py --mode auto
+
+# 4. FastAPI webhook & approval server
+python main.py --mode server --host 0.0.0.0 --port 8080
 ```
 
----
+### Key CLI Flags
 
-## 🎯 Hackathon Alignment
+| Flag | Default | Description |
+|------|---------|-------------|
+| `--mode` | `demo` | `demo`, `webhook`, `auto`, or `server` |
+| `--output` | `workflow_result.json` | Path for workflow result JSON |
+| `--host` / `--port` | `0.0.0.0` / `8080` | Server bind address in `server` mode |
+| `--auto-approve` | `false` | Explicitly approve the human gate for the run |
+| `--demo` | `false` | Force offline demo mode even if Azure env vars are set |
+| `-v`, `--verbose` | `false` | Enable debug logging |
 
-### Challenge: **Automate and Optimize Software Delivery - Agentic DevOps**
+### API Endpoints
 
-Our project directly addresses the challenge criteria:
+- `GET /health` — health status, store backend, and demo mode
+- `POST /webhook/alert` — trigger pipeline with an Azure Monitor alert JSON body
+- `GET /incidents` — list persisted incidents
+- `GET /incidents/{incident_id}` — fetch a single incident
+- `POST /incidents/{incident_id}/approve` — approve a pending rollout
+- `POST /incidents/{incident_id}/reject` — reject a pending rollout
 
-✅ **CI/CD Automation**: Agents trigger and manage pipeline runs, approvals, and rollouts  
-✅ **Incident Response**: End-to-end automation from alert to verified fix  
-✅ **Reliability Engineering**: SRE agent enforces SLOs, checks blast radius, validates policies  
+## 🧪 Testing & Linting
 
----
+```bash
+pytest tests/ -v
+flake8 . --max-complexity=10 --max-line-length=127
+```
 
-## 🌟 Demo Scenario
+## 🔒 Safety & Governance
 
-**Incident**: A memory leak in the payment service causes 500 errors.
+- **KQL sanitization** restricts service names and clamps time windows before querying Log Analytics.
+- **Security scanning** in `SREReviewerAgent` blocks patches containing destructive commands (`rm -rf`, `DROP TABLE`, `TRUNCATE TABLE`, `--force`) or hardcoded secrets.
+- **Risk thresholds** enforce `RISK_THRESHOLD` (`low`: 30, `medium`: 60, `high`: 85), compliance checks, and platform-wide blast radius sign-off.
+- **Approval gates** respect `AUTOMATION_LEVEL` (`notify-only`, `semi-auto`, `full-auto`) and `HUMAN_APPROVAL_REQUIRED`. In live `semi-auto` mode, rollouts pause in `pending_approval` until approved.
 
-1. **Alert Ingestor** receives Azure Monitor alert about elevated error rate
-2. **RCA Agent** correlates Application Insights traces, identifies memory leak in commit `abc123`
-3. **Code Fix Agent** proposes a rollback to previous stable commit
-4. **SRE Reviewer** validates: ✅ SLO impact acceptable, ✅ No security issues, ✅ Rollback is low-risk
-5. **Change Manager** creates GitHub PR, runs CI tests, requests human approval
-6. Developer approves → Agent triggers Azure Pipeline → Service restored in 8 minutes
+## ☁️ Azure Deployment
 
-**Result**: MTTR reduced from 45 minutes (manual) to 8 minutes (agentic)
-
----
-
-## 📊 Impact & Benefits
-
-- **80% reduction** in Mean Time To Recovery (MTTR)
-- **24/7 coverage** without on-call fatigue
-- **Democratized expertise**: Junior engineers benefit from AI-assisted diagnosis
-- **Audit trail**: Every decision logged for compliance and learning
-- **Scalable**: Handles incidents across hundreds of services simultaneously
-
----
-
-## 🗺️ Roadmap
-
-- [ ] **Phase 1**: Core agents + basic workflow (Hackathon MVP)
-- [ ] **Phase 2**: Advanced RCA with ML anomaly detection
-- [ ] **Phase 3**: Self-learning from past incidents (reinforcement learning)
-- [ ] **Phase 4**: Integration with Microsoft Teams for notifications
-- [ ] **Phase 5**: Multi-cloud support (AWS, GCP)
-
----
-
-## 🤝 Contributing
-
-We welcome contributions! This project was built for the Microsoft AI Dev Days Hackathon, but we plan to continue development post-hackathon.
-
-1. Fork the repository
-2. Create a feature branch: `git checkout -b feature/amazing-feature`
-3. Commit your changes: `git commit -m 'Add amazing feature'`
-4. Push to the branch: `git push origin feature/amazing-feature`
-5. Open a Pull Request
-
----
+```bash
+az group create --name rg-agentic-devops --location eastus
+az deployment group create \
+  --resource-group rg-agentic-devops \
+  --template-file infra/main.bicep \
+  --parameters environmentName=dev
+```
 
 ## 📄 License
 
 This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
 
----
-
-## 👥 Team
+## 👥 Author
 
 **Rajashekar Chennoji**  
-🎓 Student, IGNOU Hyderabad  
-💼 Data Engineer skilled in Azure, GCP, AWS & AI enthusiast 
-🔗 [LinkedIn](https://linkedin.com/in/) | [GitHub](https://github.com/chennojirajashekar)
-
----
-
-## 🙏 Acknowledgments
-
-- **Microsoft AI Dev Days Hackathon** for the opportunity
-- **Azure AI Foundry** and **Agent Framework** teams for excellent documentation
-- **Open source community** for inspiration and tooling
-
----
-
-## 📞 Contact
-
-For questions or collaboration opportunities:
-- **Email**: rajshekarchennoji@gmail.com
-- **GitHub Issues**: [Create an issue](https://github.com/chennojirajashekar/agentic-devops-copilot/issues)
-
----
-
-**Built with ❤️ for Microsoft AI Dev Days Hackathon 2026**
+[GitHub](https://github.com/chennojirajashekar) · rajshekarchennoji@gmail.com

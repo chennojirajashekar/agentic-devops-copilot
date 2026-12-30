@@ -2,116 +2,76 @@
 
 ## Overview
 
-The Agentic DevOps Copilot is a multi-agent AI system built on Azure that automates the full incident response lifecycle: from alert detection to root cause analysis, code fix, SRE review, and change management.
+The Agentic DevOps Copilot is a multi-agent AI system built on Azure that automates the incident response lifecycle: from alert ingestion to root cause analysis, fix proposal, SRE safety review, and change management with human-in-the-loop approval.
 
 ## Architecture Diagram
 
-```
+```text
 +------------------+     +------------+     +--------------+     +---------------+     +----------------+
-|  Azure Monitor   | --> |    Alert   | --> |     RCA      | --> |   Code Fix    | --> |  SRE Reviewer  |
-|  Application     |     |  Ingestor  |     |    Agent     |     |    Agent      |     |    Agent       |
-|  Insights        |     |   Agent    |     | (Azure OAI)  |     | (OAI + GitHub)|     | (OAI + Rules)  |
+|  Azure Monitor / | --> |   Alert    | --> |     RCA      | --> |   Code Fix    | --> |  SRE Reviewer  |
+|  Webhook Alert   |     |  Ingestor  |     |    Agent     |     |    Agent      |     |    Agent       |
+|  (or Demo Mode)  |     |   Agent    |     | (Azure OAI)  |     | (OAI + GitHub)|     | (OAI + Policy) |
 +------------------+     +------------+     +--------------+     +---------------+     +----------------+
                                                                                                  |
                                                                                                  v
                                                                                       +-------------------+
                                                                                       |  Change Manager   |
                                                                                       |     Agent         |
-                                                                                      | (Approval + Log)  |
+                                                                                      | (Gates + CI/CD)   |
+                                                                                      +-------------------+
+                                                                                                 |
+                                                                                                 v
+                                                                                      +-------------------+
+                                                                                      | IncidentStateStore|
+                                                                                      | (Cosmos / JSON)   |
                                                                                       +-------------------+
 ```
 
-## Agent Descriptions
+## Components
 
-### 1. Alert Ingestor Agent
-- **Purpose**: Fetches active alerts from Azure Monitor / Application Insights
-- **Tools**: Azure Monitor REST API, Azure SDK for Python
-- **Outputs**: Structured alert dict with severity, message, resource info
+### Agents
+1. **Alert Ingestor (`agents/alert_ingestor/agent.py`)**
+   - Normalizes Azure Monitor / webhook payloads into structured `Incident` objects.
+   - Polls Azure Monitor alerts and Application Insights exceptions when credentials are configured.
+   - Falls back cleanly to synthetic demo incidents when running offline.
+2. **Root Cause Analysis (`agents/rca_agent/agent.py`)**
+   - Queries Log Analytics with sanitized KQL parameters (`_sanitize_service_name`, bounded `timedelta`).
+   - Uses Azure OpenAI (`gpt-4o`) for structured JSON RCA, with deterministic fallback when offline.
+3. **Code Fix (`agents/code_fix_agent/agent.py`)**
+   - Generates rollback/patch proposals via Azure OpenAI (or deterministic fallback in demo mode).
+   - Creates collision-resistant Git branches (`build_fix_branch_name`) and GitHub PRs when configured.
+4. **SRE Reviewer (`agents/sre_reviewer/agent.py`)**
+   - Evaluates risk score, SLO impact, blast radius, compliance, and scans patches for dangerous patterns (`rm -rf`, `DROP TABLE`, hardcoded secrets, `--force`).
+   - Enforces `RISK_THRESHOLD` (`low`: 30, `medium`: 60, `high`: 85), compliance, and platform-wide blast radius gates.
+5. **Change Manager (`agents/change_manager/agent.py`)**
+   - Enforces SRE approval and automation level (`notify-only`, `semi-auto`, `full-auto`).
+   - In live `semi-auto` mode, pauses in `pending_approval` until approved via API or CLI `--auto-approve`.
+   - Triggers `.github/workflows/deploy.yml` and merges PRs safely when `pr.mergeable is True`.
 
-### 2. Root Cause Analysis (RCA) Agent
-- **Purpose**: Analyzes alert context and determines probable root cause
-- **Tools**: Azure OpenAI GPT-4o
-- **Inputs**: Alert data from Alert Ingestor
-- **Outputs**: Root cause summary, affected component, recommended action
+### Orchestration & Persistence
+- **Sync orchestrator:** `workflows/orchestrator.py` (`AgenticDevOpsOrchestrator`)
+- **Async orchestrator:** `orchestrator/orchestrator.py` (`DevOpsCopilotOrchestrator`)
+- **State store:** `integrations/state_store.py` (`IncidentStateStore`) — uses Azure Cosmos DB when `COSMOS_ENDPOINT` and `COSMOS_KEY` are set, otherwise persists atomically to local JSON (`STATE_STORE_PATH`, default `state/incidents.json`).
 
-### 3. Code Fix Agent
-- **Purpose**: Proposes a code fix based on RCA and creates a GitHub Pull Request
-- **Tools**: Azure OpenAI GPT-4o, PyGitHub
-- **Inputs**: RCA output, alert data
-- **Outputs**: Fix diff, PR URL, branch name
+### API Server (`api/server.py`)
+| Method | Endpoint | Purpose |
+|--------|----------|---------|
+| `GET` | `/health` | Service health, store backend, and demo mode flag |
+| `POST` | `/webhook/alert` | Run the 5-agent workflow on an incoming alert JSON |
+| `GET` | `/incidents` | List stored incident workflow records |
+| `GET` | `/incidents/{incident_id}` | Fetch a single incident record |
+| `POST` | `/incidents/{incident_id}/approve` | Approve a pending incident rollout |
+| `POST` | `/incidents/{incident_id}/reject` | Reject a pending incident rollout |
 
-### 4. SRE Reviewer Agent
-- **Purpose**: Reviews the proposed fix for safety, risk, and SLO compliance
-- **Tools**: Azure OpenAI GPT-4o, custom risk scoring rules
-- **Inputs**: Fix proposal, RCA output
-- **Outputs**: Risk level (LOW/MEDIUM/HIGH), review comments, approval status
+## Infrastructure (`infra/main.bicep`)
 
-### 5. Change Manager Agent
-- **Purpose**: Creates a change record and triggers deployment approval workflow
-- **Tools**: Azure OpenAI GPT-4o, ServiceNow API (or mock)
-- **Inputs**: Fix proposal, SRE review, alert data
-- **Outputs**: Change ID, approval status, deployment trigger
+Resource-group-scoped Bicep template accepting `location`, `environmentName` (`dev`/`staging`/`prod`), `projectName`, `openAIModelName`, and `openAIModelVersion`. Provisions:
+- Log Analytics Workspace
+- Application Insights
+- Azure OpenAI Service + GPT-4o deployment
+- Storage Account (TLS 1.2, HTTPS only)
+- Key Vault (RBAC enabled)
 
-## Technology Stack
-
-| Layer | Technology |
-|-------|------------|
-| AI/LLM | Azure OpenAI Service (GPT-4o) |
-| Agent Framework | Microsoft Agent Framework / Semantic Kernel |
-| Alert Source | Azure Monitor + Application Insights |
-| Code Repository | GitHub (via PyGitHub) |
-| Infrastructure | Azure Bicep (IaC) |
-| CI/CD | GitHub Actions |
-| Runtime | Python 3.11 |
-| Container | Docker |
-
-## Data Flow
-
-1. **Trigger**: A new alert fires in Azure Monitor (e.g., high error rate, latency spike)
-2. **Ingest**: Alert Ingestor fetches alert details via Azure Monitor API
-3. **Analyze**: RCA Agent sends alert context to Azure OpenAI for root cause determination
-4. **Fix**: Code Fix Agent generates a patch and opens a GitHub PR
-5. **Review**: SRE Reviewer Agent scores the change risk
-6. **Approve**: Change Manager creates a change record; if risk is LOW, auto-approves
-7. **Deploy**: High-risk changes require human approval before merge
-
-## Infrastructure
-
-All Azure resources are provisioned via `infra/main.bicep`:
-
-- **Azure OpenAI Service**: GPT-4o deployment for all LLM calls
-- **Log Analytics Workspace**: Centralized logging
-- **Application Insights**: Alert source + telemetry
-- **Key Vault**: Secrets management (API keys, tokens)
-- **Container App** (optional): Hosted runtime
-
-## Security
-
-- All secrets stored in Azure Key Vault
-- GitHub Actions uses OIDC federation (no long-lived secrets)
-- Bicep validates before every main branch deployment
-- SRE Reviewer blocks high-risk changes from auto-deploying
-
-## Running Locally
-
-```bash
-# 1. Clone repo
-git clone https://github.com/chennojirajashekar/agentic-devops-copilot
-cd agentic-devops-copilot
-
-# 2. Set up environment
-cp .env.example .env
-# Edit .env with your Azure credentials
-
-# 3. Install dependencies
-pip install -r requirements.txt
-
-# 4. Run pipeline
-python main.py
-
-# 5. Run with specific alert
-python main.py --alert-id <ALERT_ID>
-
-# 6. Output to file
-python main.py --output results.json
-```
+## CI/CD Workflows
+- **`.github/workflows/ci.yml`**: `flake8`, `pytest`, local `az bicep build` validation, optional Azure RG-scoped validation when secrets are present, and Docker image build.
+- **`.github/workflows/deploy.yml`**: `workflow_dispatch` hook triggered by `ChangeManagerAgent` (`incident_id`, `fix_type`).

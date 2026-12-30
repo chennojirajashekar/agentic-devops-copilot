@@ -1,0 +1,34 @@
+name: Deploy Remediation
+
+on:
+  workflow_dispatch:
+    inputs:
+      incident_id:
+        description: 'Incident ID triggering remediation'
+        required: true
+        type: string
+      fix_type:
+        description: 'Remediation fix type (rollback, code_patch, config_change)'
+        required: true
+        type: string
+        default: 'rollback'
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Display remediation plan
+        run: |
+          echo "Incident ID : ${{ inputs.incident_id }}"
+          echo "Fix Type    : ${{ inputs.fix_type }}"
+          echo "Triggered by: ${{ github.actor }}"
+
+      - name: Verify deployment hook
+        run: |
+          echo "Deployment step ready — connect Azure Container Apps or AKS rollout command here."

@@ -1,16 +1,18 @@
 """
 Multi-Agent Orchestrator - chains all 5 agents in sequence.
 """
-import time
-import logging
 import json
-from dataclasses import dataclass, asdict
+import logging
+import time
+from dataclasses import asdict, dataclass
+from typing import Optional
 
-from agents.alert_ingestor.agent import AlertIngestorAgent
-from agents.rca_agent.agent import RCAAgent
-from agents.code_fix_agent.agent import CodeFixAgent
-from agents.sre_reviewer.agent import SREReviewerAgent
+from agents.alert_ingestor.agent import AlertIngestorAgent, Incident
 from agents.change_manager.agent import ChangeManagerAgent
+from agents.code_fix_agent.agent import CodeFixAgent, FixProposal
+from agents.rca_agent.agent import RCAAgent
+from agents.sre_reviewer.agent import ReviewResult, SREReviewerAgent
+from integrations.state_store import IncidentStateStore
 
 logger = logging.getLogger(__name__)
 
@@ -26,22 +28,50 @@ class WorkflowResult:
     success: bool
     summary: str
 
-    def to_json(self):
-        return json.dumps(asdict(self), indent=2)
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    def to_json(self) -> str:
+        return json.dumps(self.to_dict(), indent=2)
+
+
+def _format_summary(incident, rca, fix, review, rollout, success: bool) -> str:
+    return (
+        f"Incident  : {incident.title} ({incident.severity})\n"
+        f"Root Cause: {rca.root_cause}\n"
+        f"Fix       : [{fix.fix_type}] {fix.title}\n"
+        f"PR        : {fix.pr_url or 'N/A'}\n"
+        f"Review    : {review.recommendation} (risk={review.risk_score}/100)\n"
+        f"Rollout   : {rollout.status}\n"
+        f"MTTR      : {rollout.actual_mttr_minutes:.2f} min\n"
+        f"Result    : {'SUCCESS' if success else 'REJECTED/FAILED'}"
+    )
 
 
 class AgenticDevOpsOrchestrator:
     """Chains all 5 DevOps agents for incident-to-fix automation."""
 
-    def __init__(self):
-        self.alert_agent = AlertIngestorAgent()
-        self.rca_agent = RCAAgent()
-        self.fix_agent = CodeFixAgent()
-        self.review_agent = SREReviewerAgent()
-        self.change_agent = ChangeManagerAgent()
-        logger.info("All 5 agents initialized.")
+    def __init__(
+        self,
+        demo_mode: Optional[bool] = None,
+        state_store: Optional[IncidentStateStore] = None,
+    ):
+        self.demo_mode = demo_mode
+        self.alert_agent = AlertIngestorAgent(demo_mode=demo_mode)
+        self.rca_agent = RCAAgent(demo_mode=demo_mode)
+        self.fix_agent = CodeFixAgent(demo_mode=demo_mode)
+        self.review_agent = SREReviewerAgent(demo_mode=demo_mode)
+        self.change_agent = ChangeManagerAgent(demo_mode=demo_mode)
+        self.state_store = state_store or IncidentStateStore(
+            use_cosmos=False if demo_mode else None
+        )
+        logger.info("All 5 agents initialized (store=%s).", self.state_store.backend)
 
-    def run(self, raw_alert: dict = None) -> WorkflowResult:
+    def run(
+        self,
+        raw_alert: Optional[dict] = None,
+        human_approved: Optional[bool] = None,
+    ) -> WorkflowResult:
         start = time.time()
         sep = "=" * 50
         logger.info("%s", sep)
@@ -62,54 +92,86 @@ class AgenticDevOpsOrchestrator:
 
         logger.info("[4/5] SRE Reviewer...")
         review = self.review_agent.review(incident, rca, fix)
-        logger.info(
-            " -> %s (risk=%d)",
-            review.recommendation,
-            review.risk_score
-        )
+        logger.info(" -> %s (risk=%d)", review.recommendation, review.risk_score)
 
         logger.info("[5/5] Change Manager...")
         rollout = self.change_agent.orchestrate_rollout(
-            incident, fix, review, start
+            incident,
+            fix,
+            review,
+            start,
+            human_approved=human_approved,
         )
-        logger.info(
-            " -> %s | MTTR=%.2fm",
-            rollout.status,
-            rollout.actual_mttr_minutes
-        )
+        logger.info(" -> %s | MTTR=%.2fm", rollout.status, rollout.actual_mttr_minutes)
 
-        duration = time.time() - start
-        success = rollout.status in ("deployed", "approved")
-        summary = (
-            f"Incident : {incident.title} ({incident.severity})\n"
-            f"Root Cause: {rca.root_cause}\n"
-            f"Fix : [{fix.fix_type}] {fix.title}\n"
-            f"PR : {fix.pr_url or 'N/A'}\n"
-            f"Review : {review.recommendation} "
-            f"(risk={review.risk_score}/100)\n"
-            f"Rollout : {rollout.status}\n"
-            f"MTTR : {rollout.actual_mttr_minutes:.2f} min\n"
-            f"Result : {'SUCCESS' if success else 'REJECTED/FAILED'}"
+        duration = round(time.time() - start, 2)
+        success = rollout.status in (
+            "deployed",
+            "approved",
+            "notified",
+            "pending_approval",
         )
+        summary = _format_summary(incident, rca, fix, review, rollout, success)
 
         logger.info("%s", sep)
-        logger.info(
-            " WORKFLOW %s (%.2fs)",
-            "SUCCEEDED" if success else "FAILED",
-            duration
-        )
+        logger.info(" WORKFLOW %s (%.2fs)", "SUCCEEDED" if success else "REJECTED", duration)
         logger.info("%s", sep)
 
-        return WorkflowResult(
+        result = WorkflowResult(
             incident=incident.to_dict(),
             rca=rca.to_dict(),
             fix=fix.to_dict(),
             review=review.to_dict(),
             rollout=rollout.to_dict(),
-            total_duration_seconds=round(duration, 2),
+            total_duration_seconds=duration,
             success=success,
             summary=summary,
         )
+        self.state_store.save(result.to_dict())
+        return result
+
+    def decide_incident(
+        self,
+        incident_id: str,
+        approved: bool,
+    ) -> Optional[WorkflowResult]:
+        """Apply a human approval/rejection decision to a stored incident."""
+        record = self.state_store.get(incident_id)
+        if record is None:
+            return None
+
+        start = time.time()
+        incident = Incident(**record["incident"])
+        fix = FixProposal(**record["fix"])
+        review = ReviewResult(**record["review"])
+
+        rollout = self.change_agent.orchestrate_rollout(
+            incident,
+            fix,
+            review,
+            start,
+            human_approved=approved,
+        )
+        success = rollout.status in ("deployed", "approved")
+        rca_dict = record["rca"]
+
+        # Lightweight namespace for summary formatting
+        class _RCASummary:
+            root_cause = rca_dict.get("root_cause", "")
+
+        summary = _format_summary(incident, _RCASummary(), fix, review, rollout, success)
+        result = WorkflowResult(
+            incident=record["incident"],
+            rca=rca_dict,
+            fix=record["fix"],
+            review=record["review"],
+            rollout=rollout.to_dict(),
+            total_duration_seconds=round(time.time() - start, 2),
+            success=success,
+            summary=summary,
+        )
+        self.state_store.save(result.to_dict())
+        return result
 
 
 if __name__ == "__main__":
@@ -117,9 +179,9 @@ if __name__ == "__main__":
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(message)s",
     )
-    result = AgenticDevOpsOrchestrator().run()
+    res = AgenticDevOpsOrchestrator().run()
     print("\n" + "=" * 50)
-    print(result.summary)
-    with open("workflow_result.json", "w") as f:
-        f.write(result.to_json())
+    print(res.summary)
+    with open("workflow_result.json", "w", encoding="utf-8") as fh:
+        fh.write(res.to_json())
     print("\nSaved to workflow_result.json")

@@ -1,10 +1,21 @@
 // ============================================================
 // Agentic DevOps Copilot - Azure Infrastructure (Bicep)
-// Deploys: AI Foundry Hub + Project, Azure OpenAI, Log Analytics
+// Scope: Resource Group
+// Deploys: Azure OpenAI, Log Analytics, App Insights, Storage, Key Vault
 // ============================================================
+
+targetScope = 'resourceGroup'
 
 @description('Location for all resources')
 param location string = resourceGroup().location
+
+@description('Deployment environment name')
+@allowed([
+  'dev'
+  'staging'
+  'prod'
+])
+param environmentName string = 'dev'
 
 @description('Project name prefix')
 param projectName string = 'agentic-devops'
@@ -15,12 +26,12 @@ param openAIModelName string = 'gpt-4o'
 @description('Azure OpenAI model version')
 param openAIModelVersion string = '2024-08-06'
 
-var uniqueSuffix = uniqueString(resourceGroup().id)
-var openAIName = '${projectName}-oai-${uniqueSuffix}'
-var workspaceName = '${projectName}-logs-${uniqueSuffix}'
-var appInsightsName = '${projectName}-insights-${uniqueSuffix}'
-var storageAccountName = replace('${projectName}sa${uniqueSuffix}', '-', '')
-var keyVaultName = '${projectName}-kv-${take(uniqueSuffix, 6)}'
+var uniqueSuffix = uniqueString(resourceGroup().id, environmentName)
+var openAIName = '${projectName}-${environmentName}-oai-${take(uniqueSuffix, 8)}'
+var workspaceName = '${projectName}-${environmentName}-logs-${take(uniqueSuffix, 8)}'
+var appInsightsName = '${projectName}-${environmentName}-insights-${take(uniqueSuffix, 8)}'
+var storageAccountName = replace('${projectName}${environmentName}sa${uniqueSuffix}', '-', '')
+var keyVaultName = '${projectName}-${environmentName}-kv-${take(uniqueSuffix, 6)}'
 
 // ============================================================
 // Log Analytics Workspace
@@ -76,14 +87,17 @@ resource gpt4oDeployment 'Microsoft.CognitiveServices/accounts/deployments@2024-
 }
 
 // ============================================================
-// Storage Account (for Foundry shared storage)
+// Storage Account (for shared agent storage)
 // ============================================================
 resource storageAccount 'Microsoft.Storage/storageAccounts@2023-01-01' = {
   name: take(storageAccountName, 24)
   location: location
   kind: 'StorageV2'
   sku: { name: 'Standard_LRS' }
-  properties: { minimumTlsVersion: 'TLS1_2' }
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+  }
 }
 
 // ============================================================
